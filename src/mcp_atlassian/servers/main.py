@@ -50,6 +50,7 @@ from mcp_atlassian.utils.oauth import (
     DC_AUTHORIZE_PATH,
     DC_TOKEN_PATH,
 )
+from mcp_atlassian.utils.rate_limiter import get_rate_limiter
 from mcp_atlassian.utils.token_verifier import AtlassianOpaqueTokenVerifier
 from mcp_atlassian.utils.tools import get_enabled_tools, should_include_tool
 from mcp_atlassian.utils.toolsets import (
@@ -506,7 +507,8 @@ class AtlassianMCP(ErrorPreservingFastMCP[MainAppContext]):
             auth_paths=auth_paths,
             auth_mounts=auth_mounts,
         )
-        final_middleware_list = [user_token_mw]
+        rate_limit_mw = Middleware(RateLimitMiddleware)
+        final_middleware_list = [user_token_mw, rate_limit_mw]
         if middleware:
             final_middleware_list.extend(middleware)
         app = super().http_app(
@@ -641,6 +643,68 @@ def _header_principal(state: dict[str, Any]) -> AuthenticatedUser | None:
 # Atlassian cloud IDs are UUIDs. Allow letters, digits and hyphens only, so a
 # header value cannot add path segments, a query or a fragment to the API URL.
 _CLOUD_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,127}")
+
+class RateLimitMiddleware:
+    """ASGI middleware for per-user rate limiting.
+
+    Runs after UserTokenMiddleware so the token is already in scope state.
+    Uses token hash initially, upgrades to username once resolved.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        rate_limiter = get_rate_limiter()
+        if not rate_limiter:
+            await self.app(scope, receive, send)
+            return
+
+        state = scope.get("state", {})
+        token = state.get("user_atlassian_token")
+        if not token:
+            await self.app(scope, receive, send)
+            return
+
+        allowed, key = rate_limiter.check(token)
+        if not allowed:
+            usage = rate_limiter.get_usage_for_token(token)
+            logger.warning(
+                "Rate limit exceeded for %s (%d/%d rpm)",
+                key,
+                usage,
+                rate_limiter.rpm,
+            )
+            body = json.dumps(
+                {
+                    "error": "rate_limit_exceeded",
+                    "error_description": (
+                        f"Rate limit exceeded ({rate_limiter.rpm} requests/minute). "
+                        "Please retry later."
+                    ),
+                    "retry_after_seconds": 60,
+                }
+            ).encode("utf-8")
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 429,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode("ascii")),
+                        (b"retry-after", b"60"),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": body})
+            return
+
+        await self.app(scope, receive, send)
+
 
 
 class UserTokenMiddleware:

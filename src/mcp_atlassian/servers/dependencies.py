@@ -42,6 +42,7 @@ from mcp_atlassian.utils.ssrf_adapter import (
     is_trusted_for_origins,
     url_origin,
 )
+from mcp_atlassian.utils.rate_limiter import get_rate_limiter
 from mcp_atlassian.utils.urls import validate_url_for_ssrf
 
 if TYPE_CHECKING:
@@ -286,6 +287,14 @@ def _confluence_identity(fetcher: Any) -> dict[str, str]:
     if display_name is not None:
         identity["displayName"] = display_name
     return identity
+def _register_rate_limit_user(request: Request, user_id: str) -> None:
+    """Register token→user mapping for rate limiting if enabled."""
+    rate_limiter = get_rate_limiter()
+    if not rate_limiter:
+        return
+    token = getattr(request.state, "user_atlassian_token", None)
+    if token and user_id:
+        rate_limiter.register_token_user(token, str(user_id))
 
 
 def _jira_on_validated(
@@ -307,6 +316,7 @@ def _jira_on_validated(
         )
     else:  # oauth_pat
         logger.debug(f"{fn_name}: Validated Jira token for user ID: {validation_data}")
+    _register_rate_limit_user(request, validation_data)
 
 
 def _confluence_on_validated(
@@ -355,6 +365,9 @@ def _confluence_on_validated(
             and validation_data.get("email")
         ):
             request.state.user_atlassian_email = validation_data["email"]
+    identity = derived_email or user_email or display_name
+    if identity:
+        _register_rate_limit_user(request, identity)
 
 
 def _jira_spec() -> _ServiceSpec:
