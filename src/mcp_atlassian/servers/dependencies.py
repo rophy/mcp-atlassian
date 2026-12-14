@@ -37,12 +37,12 @@ from mcp_atlassian.utils.env import (
 )
 from mcp_atlassian.utils.oauth import OAuthConfig
 from mcp_atlassian.utils.proxy import get_proxy_settings_from_env
+from mcp_atlassian.utils.rate_limiter import get_rate_limiter
 from mcp_atlassian.utils.ssrf_adapter import (
     is_operator_trusted_url,
     is_trusted_for_origins,
     url_origin,
 )
-from mcp_atlassian.utils.rate_limiter import get_rate_limiter
 from mcp_atlassian.utils.urls import validate_url_for_ssrf
 
 if TYPE_CHECKING:
@@ -287,6 +287,8 @@ def _confluence_identity(fetcher: Any) -> dict[str, str]:
     if display_name is not None:
         identity["displayName"] = display_name
     return identity
+
+
 def _register_rate_limit_user(request: Request, user_id: str) -> None:
     """Register token→user mapping for rate limiting if enabled."""
     rate_limiter = get_rate_limiter()

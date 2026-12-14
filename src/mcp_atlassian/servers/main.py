@@ -645,6 +645,7 @@ def _header_principal(state: dict[str, Any]) -> AuthenticatedUser | None:
 # header value cannot add path segments, a query or a fragment to the API URL.
 _CLOUD_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,127}")
 
+
 class RateLimitMiddleware:
     """ASGI middleware for per-user rate limiting.
 
