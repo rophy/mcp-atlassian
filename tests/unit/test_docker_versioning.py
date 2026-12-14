@@ -18,6 +18,20 @@ def test_dockerfile_injects_version_before_project_install() -> None:
     assert 'fallback-version = \\"$VERSION\\"' in lines[rewrite_index]
 
 
+def test_dockerfile_normalizes_version_to_pep440_before_rewrite() -> None:
+    """A tag such as 0.24.10-post202612141248 must become 0.24.10.post…."""
+    lines = (ROOT / "Dockerfile").read_text().splitlines()
+
+    normalize_index = next(
+        i
+        for i, line in enumerate(lines)
+        if "VERSION=$(echo \"$VERSION\" | sed 's/-/./g')" in line
+    )
+    rewrite_index = next(i for i, line in enumerate(lines) if "sed -i" in line)
+
+    assert normalize_index < rewrite_index
+
+
 def test_docker_workflow_passes_version_and_guards_manual_tag() -> None:
     workflow = (ROOT / ".github" / "workflows" / "docker-publish.yml").read_text()
 
