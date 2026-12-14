@@ -1656,6 +1656,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+redis = [
+    { name = "redis" },
+]
 wpad = [
     { name = "pypac" },
 ]
@@ -1701,6 +1704,7 @@ requires-dist = [
     { name = "pypac", marker = "extra == 'wpad'", specifier = ">=0.17.2" },
     { name = "python-dateutil", specifier = ">=2.9.0.post0" },
     { name = "python-dotenv", specifier = ">=1.0.1" },
+    { name = "redis", marker = "extra == 'redis'", specifier = ">=7.2.0" },
     { name = "requests", extras = ["socks"], specifier = ">=2.31.0" },
     { name = "starlette", specifier = ">=1.0.1" },
     { name = "thefuzz", specifier = ">=0.22.1" },
@@ -1713,7 +1717,7 @@ requires-dist = [
     { name = "urllib3", specifier = ">=2.6.3" },
     { name = "uvicorn", specifier = ">=0.27.1" },
 ]
-provides-extras = ["wpad"]
+provides-extras = ["redis", "wpad"]
 
 [package.metadata.requires-dev]
 dev = [
