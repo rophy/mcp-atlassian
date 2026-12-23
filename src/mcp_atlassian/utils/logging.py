@@ -9,6 +9,35 @@ import logging
 import sys
 from typing import TextIO
 
+import anyio
+
+
+class ClosedSSEStreamFilter(logging.Filter):
+    """Drop a harmless session-shutdown race logged by the MCP SDK.
+
+    If a session is terminated just as its standalone GET stream starts, the SDK
+    reads from the stream it has already closed and logs the resulting
+    ``ClosedResourceError`` as an error. Any other exception is still logged.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Return False only for the known shutdown race.
+
+        Args:
+            record: The log record to check
+
+        Returns:
+            Whether the record should be logged
+        """
+        exc = record.exc_info[1] if record.exc_info else None
+        return not (
+            isinstance(exc, anyio.ClosedResourceError)
+            and record.getMessage() == "Error in standalone SSE writer"
+        )
+
+
+_closed_sse_stream_filter = ClosedSSEStreamFilter()
+
 
 def setup_logging(
     level: int = logging.WARNING, stream: TextIO = sys.stderr
@@ -43,6 +72,9 @@ def setup_logging(
     for logger_name in loggers:
         logger = logging.getLogger(logger_name)
         logger.setLevel(level)
+
+    # addFilter ignores duplicates, so repeated setup calls are safe
+    logging.getLogger("mcp.server.streamable_http").addFilter(_closed_sse_stream_filter)
 
     # Return the application logger
     return logging.getLogger("mcp-atlassian")

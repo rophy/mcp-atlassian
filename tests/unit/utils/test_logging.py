@@ -1,6 +1,11 @@
 import io
 import logging
 
+import anyio
+import pytest
+from mcp.server.streamable_http import StreamableHTTPServerTransport
+from starlette.types import Message, Scope
+
 from mcp_atlassian.utils.logging import setup_logging
 
 
@@ -62,3 +67,62 @@ def test_setup_logging_logging_stream():
     logger = setup_logging(logging.DEBUG, stream)
     logger.debug("test")
     assert stream.getvalue() == f"DEBUG - {logger.name} - test\n"
+
+
+@pytest.mark.parametrize(
+    ("message", "exc", "is_logged"),
+    [
+        ("Error in standalone SSE writer", anyio.ClosedResourceError(), False),
+        ("Error in standalone SSE writer", anyio.BrokenResourceError(), True),
+        ("Error in standalone SSE response", anyio.ClosedResourceError(), True),
+    ],
+)
+def test_setup_logging_filters_only_closed_sse_stream(
+    message: str, exc: Exception, is_logged: bool
+) -> None:
+    """Only the known SSE shutdown race is suppressed."""
+    stream = io.StringIO()
+    setup_logging(stream=stream)
+
+    logging.getLogger("mcp.server.streamable_http").error(message, exc_info=exc)
+
+    assert (message in stream.getvalue()) is is_logged
+
+
+def test_setup_logging_silences_sdk_session_termination_race() -> None:
+    """Terminating a session as its GET stream starts logs no SDK error."""
+    stream = io.StringIO()
+    setup_logging(stream=stream)
+
+    async def receive() -> Message:
+        await anyio.sleep_forever()
+        raise AssertionError("unreachable")
+
+    async def send(message: Message) -> None:
+        pass
+
+    async def terminate_after(checkpoints: int) -> None:
+        transport = StreamableHTTPServerTransport(mcp_session_id="abc")
+        scope: Scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/mcp",
+            "query_string": b"",
+            "headers": [
+                (b"accept", b"text/event-stream"),
+                (b"mcp-session-id", b"abc"),
+            ],
+        }
+        async with transport.connect(), anyio.create_task_group() as tg:
+            tg.start_soon(transport.handle_request, scope, receive, send)
+            for _ in range(checkpoints):
+                await anyio.lowlevel.checkpoint()
+            await transport.terminate()
+            await anyio.sleep(0.01)
+            tg.cancel_scope.cancel()
+
+    # The race depends on scheduling, so sweep the first few checkpoints
+    for checkpoints in range(1, 6):
+        anyio.run(terminate_after, checkpoints)
+
+    assert "Error in standalone SSE writer" not in stream.getvalue()
